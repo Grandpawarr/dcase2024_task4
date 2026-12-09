@@ -43,3 +43,4 @@ events.out.tfevents.*
 .env.*
 *.deb
 /reports/
+/dcase20_task4/ 
