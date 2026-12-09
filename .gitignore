@@ -42,3 +42,4 @@ events.out.tfevents.*
 .env
 .env.*
 *.deb
+/reports/
