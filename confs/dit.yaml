@@ -1,0 +1,84 @@
+# DiT model setting
+# 對齊 confs/ddpm.yaml 的組織方式：所有旋鈕集中在這裡，預設值＝原行為。
+# 開訓練時會印一次完整設定摘要框（見 desed_task/nnet/dit/CRNN.py），跑之前先核對。
+
+# ============ DiT 骨幹配置 ============
+params:
+  input_size: [128, 256]     # [n_mels, chunk 幀數]
+  patch_size: [8, 16]        # [頻率, 時間]。時間 16 幀 ≈ 256ms；改小可提升時間解析度但需重 pretrain
+  in_channels: 1
+  hidden_size: 768
+  # ⚠️ num_heads / learn_sigma 必須跟 dit.ckpt 的 hyper_parameters 一致。
+  #    timm 的 Attention 用 reshape 切頭，參數形狀不變 → 設錯 load_state_dict 也不會報錯，
+  #    但 768 維會被切成錯誤的頭數（實測去噪 MSE 差 4~6%、特徵 cos 只剩 0.987）。
+  #    dit.ckpt: num_heads=12, learn_sigma=False, depth=12, patch_size=[8,16]
+  depth: 12
+  num_heads: 12
+  mlp_ratio: 4.0
+  class_dropout_prob: 0.1
+  num_classes: 1000          # 未使用（forward 只吃 t、不吃 y）；留著是為了 ckpt 鍵相容
+  learn_sigma: False
+
+  # ---- 切片 vs 整段 ----
+  # whole_clip: False = 切成 4 個 256 幀的 chunk 再拼接（原行為）
+  #             True  = 整段 clip_frames 幀一次過 DiT
+  #   整段的好處：沒有 overlap/crossfade/拼接對齊問題，attention 看得到完整 10 秒，
+  #   token 總數 640 < 切割的 4×256=1024。實測去噪 MSE 0.069 vs 切割 0.077（略優）。
+  #   ⚠️ 前提是 pos_embed 的時間座標要壓回預訓練範圍（見 dit.py:_scaled_pos_embed）；
+  #      不壓的話 MSE 會惡化到 0.227（3 倍）。
+  whole_clip: False
+  clip_frames: 626           # whole_clip=True 時的輸入幀數（audio_max_len 10s / hop 256）
+  chunk_size: 256            # whole_clip=False 時才用
+  overlap: 128
+
+  # ---- 抽特徵的 diffusion timestep（對齊 ddpm.yaml 的同名參數）----
+  #   feature_t     : 'random'（原行為，隨機 t）| int（固定 t）—— train 時使用
+  #   feature_t_eval: null（沿用 feature_t）| int（eval 固定 t，確定性/可掃描）
+  feature_t: 50
+  feature_t_eval: null
+
+  # DiT 的 beta schedule 是 linear（create_diffusion 預設），DDPM 側是 cosine。
+  # 實測 dit.ckpt 確實是 linear 訓練的（用 cosine 的 t 去噪 MSE 差 3.6 倍），別改。
+  # 同一個 t 兩邊的噪聲量差近 2 倍：linear t=50 (σ=0.173) ⇔ cosine t=103。
+  # 要跟 DDPM 做對照實驗時改設 feature_sigma（噪聲量），兩邊會各自換算成自己的 t。
+  #   σ=0.05 → DiT t=11,  DDPM t=24
+  #   σ=0.09 → DiT t=23,  DDPM t=50
+  #   σ=0.17 → DiT t=50,  DDPM t=103
+  feature_sigma: null        # null = 用上面的 feature_t；設了就蓋過它
+  eval_noise_seed: 1234      # eval 時的固定噪聲 seed（train 仍隨機，當 augmentation）
+
+  # ---- 取第幾個 transformer block 的輸出當特徵 ----
+  # -1 = 最後一層（原行為）。DDPM 側取的是 bottleneck（中層），
+  # 擴散特徵文獻多半認為中層對判別任務較好 → 想對齊可設 6。
+  feature_block: -1
+
+  # ---- token → 下游序列的取法 ----
+  #   raw        : 預設，依頻帶優先順序輸出全部 token。
+  #   time_major : 依時間優先順序輸出全部 token。切片時每片 256 個 token 先重排，再做重疊加權。
+  #   freq_mean  : 同一時間位置的頻帶取平均，再沿時間插值到輸入 mel 幀數。
+  token_layout: time_major
+
+# ============ 權重 ============
+ckpt_path: 'desed_task/nnet/dit/dit.ckpt'   # 相對 recipe root；null = 隨機初始化（對照組用）
+
+# ============ 凍結 / finetune ============
+freeze_params: True          # True=全凍結 | False=全訓練
+finetune_layers: 2        # null=依 freeze_params | 0=全凍 | N=只訓練最後 N 個 block
+
+# ============ CNN 分支 ============
+use_cnn: True                # false 恢復 DiT 版前端；BEATs 由 CRNN 的 use_embeddings 控制
+
+# ============ 特徵降採樣（DiT hidden → SED 特徵）============
+# 選哪個模組、或完全不用，都在這裡切（對齊 ddpm.yaml 的 sed_head 做法）。
+# 下游 RNN / BEATs 融合的輸入寬度會自動跟著 output_feature 走，不用另外改。
+#   none     : 旁路（Identity），特徵原封不動 [bs, 626, hidden] 進 RNN
+#              ⚠ 時間軸不會壓到 output_time，156 幀的預設設定下會對不上標籤
+#   adaptive : Adaptive Pooling（無參數）
+#   cnn      : CNN1D * 3 + adaptive pool
+#   cnn_v2   : CNN1D + BN + 時間池化（目前預設）
+#   pure_cnn : 純 CNN，不使用 adaptive pool
+#   cnn2d    : 2D CNN
+downsample:
+  method: cnn_v2
+  output_time: 156
+  output_feature: 128

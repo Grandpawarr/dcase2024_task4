@@ -1,0 +1,43 @@
+experiment dir: ./exp/2024_baseline/version_123
+[INFO] Register count_convNd() for <class 'torch.nn.modules.conv.Conv2d'>.
+[INFO] Register count_normalization() for <class 'torch.nn.modules.batchnorm.BatchNorm2d'>.
+[INFO] Register count_linear() for <class 'torch.nn.modules.linear.Linear'>.
+[INFO] Register zero_ops() for <class 'torch.nn.modules.dropout.Dropout'>.
+[INFO] Register count_avgpool() for <class 'torch.nn.modules.pooling.AvgPool2d'>.
+[INFO] Register zero_ops() for <class 'torch.nn.modules.container.Sequential'>.
+[INFO] Register count_gru() for <class 'torch.nn.modules.rnn.GRU'>.
+[INFO] Register count_softmax() for <class 'torch.nn.modules.activation.Softmax'>.
+x.shape: torch.Size([1, 128, 626])
+Traceback (most recent call last):
+  File "train_pretrained.py", line 694, in <module>
+    single_run(
+  File "train_pretrained.py", line 539, in single_run
+    macs, _ = calculate_macs(sed_student, config, test_dataset)
+  File "/home/mit/Documents/tony/dcase/DESED_task/recipes/dcase2024_task4_baseline_tony/local/utils.py", line 251, in calculate_macs
+    macs, params = profile(model, inputs=(input, None, embeddings))
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/thop/profile.py", line 212, in profile
+    model(*inputs)
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/torch/nn/modules/module.py", line 1553, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/torch/nn/modules/module.py", line 1562, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "/home/mit/Documents/tony/dcase/DESED_task/recipes/dcase2024_task4_baseline_tony/desed_task/nnet/CRNN_tony01.py", line 300, in forward
+    x = self.cat_tf(self.dropout(torch.cat((x, reshape_emb), -1)))
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/torch/nn/modules/module.py", line 1553, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/torch/nn/modules/module.py", line 1603, in _call_impl
+    result = forward_call(*args, **kwargs)
+  File "/home/mit/anaconda3/envs/dcase2024/lib/python3.8/site-packages/torch/nn/modules/linear.py", line 127, in forward
+    return F.linear(input, self.weight, self.bias)
+RuntimeError: mat1 and mat2 shapes cannot be multiplied (128x1394 and 896x128)
+>
+>
+
+ py dcase2024 | ~/Documents/tony/dcase/DESED_task/recipes/dcase2024_task4_baseline_tony  on master !3 ?9 --------------------------------------------------------- dcase2024 py  at 15:19:33
+>
+
+
+
+
+
+

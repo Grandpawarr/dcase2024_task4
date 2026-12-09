@@ -1,0 +1,117 @@
+# DDPM modele setting
+# ============ UNet 基礎配置 ============
+params:
+  # ---- 切片 vs 整段 ----
+  # whole_clip: False = 切成 chunk 再拼接（原行為）
+  #             True  = 整段 clip_frames 幀一次過 UNet，不切不拼
+  #   UNet 的時間長度必須能被 2^(len(dim_mults)-1)=4 整除，而 626 不是（626/4=156.5），
+  #   所以會先右側補零到 628（=ceil(626/4)*4，補 2 幀），抽完特徵再裁回對應 626 的長度。
+  #   實測峰值記憶體：切 chunk 828 MB → 整段 2242 MB（bs=2）。VRAM 不足時關掉。
+  whole_clip: False
+  clip_frames: 626       # whole_clip=True 時的輸入幀數（audio_max_len 10s / hop 256）
+  chunk_size: 256        # whole_clip=False 時才用：UNet 時間軸切割大小
+  overlap: 128             # chunk 間重疊大小（0 = 無 overlap）
+  chunk_batch: 1          # 一次堆幾個 chunk 進 UNet（0=全部一次，最快；OOM 時設小如 4）
+  dim: 32
+  channels: 1 # deafault: 1, masked: 3
+  dim_mults: [1, 2, 4]
+  attn_dim_head: 32
+  attn_heads: 4
+  # 微調（解凍 UNet）時建議開啟：改用 memory-efficient attention，
+  # 不實體化 [B, heads, 2048, 2048] 的注意力矩陣。凍結時無差別（本來就 no_grad）。
+  # ⚠ 數值與原實作有極小差異，開關前後的分數嚴格來說不可逐位元比較。
+  flash_attn: True
+  objective: "pred_noise"
+  beta_schedule: "cosine"
+  timesteps: 1000
+
+  # 抽特徵用的 diffusion timestep t（只作用於 standard 變體；masked 變體固定 t=0，無視這兩個）
+  #   feature_t     : train 時的 t。'random'=每次隨機(原行為, 當 augmentation) | 整數=固定該 t
+  #   feature_t_eval: eval/val/test 的固定 t（整數, 確定性/可掃描）。null=沿用 feature_t 規則
+  # 預設維持原行為（train/eval 皆隨機）；做固定-t 實驗時才改。見 reports/report.md §5。
+  feature_t: 50
+  feature_t_eval: null
+
+  # DDPM 側是 cosine schedule，DiT 側是 linear，同一個 t 的噪聲量差近 2 倍
+  # （cosine t=50 的 σ=0.091 ⇔ linear t=24）。跨 backbone 對照實驗要對齊 σ 不是 t。
+  #   σ=0.05 → DDPM t=24,  DiT t=11
+  #   σ=0.09 → DDPM t=50,  DiT t=23
+  #   σ=0.17 → DDPM t=103, DiT t=50
+  feature_sigma: null        # null = 用上面的 feature_t；設了就蓋過它
+  eval_noise_seed: 1234      # eval 時的固定噪聲 seed（train 仍隨機，當 augmentation）
+  # 推論時對 K 組不同噪聲各跑一次 UNet 再平均特徵；1 = 原行為，僅在 eval 生效。
+  feature_noise_avg: 4
+
+  freeze_params: False
+  # UNet 中間層輸出選擇，可指定多個 block index
+  # 例如: [3] → 只取第 3 層；[0, 1, 2, 3, 4, 5, 6] → 取全部四層
+  block_layers: [3]
+  # 是否將所有 block 的時間軸插值回原始長度（626 幀）
+  interpolate_to_original: false
+
+# ============ 實作選擇 ============
+# DDPM 特徵抽取變體: "standard"（加噪+隨機t） | "masked"（MAE 風格，需 channels=3）
+ddpm_variant: "standard"
+# SED head:
+#   projection      : 單 block 投影（attention → freq 平均池化 → conv）—— 頻率軸被平均掉
+#   fdy             : projection 的 frequency-dynamic 版（池化前插 Dynamic_conv2d）
+#   patchify        : DiT 風格 patchify —— Conv2d(stride=kernel) 把頻率切 freq_patches 塊
+#                     收進 channel，不平均；序列軸維持真時間軸（不學 DiT 的 freq-major raw）
+#   weighted_fusion : 多 block 加權融合（單 block 時 ≡ patchify 的 freq_patches=1）
+sed_head: "projection"
+
+# ============ CNN 分支 ============
+use_cnn: true  # false 關閉 CNN；BEATs 由 CRNN 的 use_embeddings 控制
+
+# ---- patchify head 的旋鈕（其他 head 忽略這一區）----
+#   freq_patches: 頻率軸切幾塊。UNet 特徵的 freq=n_mels/4=32，切 4 塊 → 每塊 8 bins，
+#                 每塊保證分到 out_feats/4=32 個 channel，頻帶結構不會在投影時被混掉。
+#                 =1 時等價於既有的 weighted_fusion（全頻率一個 patch）。
+#                 必須整除 32（1/2/4/8/16/32）且整除 out_feats=128。
+#   time_patch  : 時間軸 patch 寬度。UNet 出來已經是 157 幀（64ms/幀），預設 1 = 不再壓時間；
+#                 設 >1 會直接吃掉事件邊界解析度（DiT 的 16 幀 patch ≈ 256ms 就是這個代價）。
+patchify:
+  freq_patches: 4
+  time_patch: 1
+
+# ============ Multi-branch Mel 配置 ============
+# null = 單分支模式（原有行為）
+# 開啟多分支：填入 list，每個 entry 為一個分支的 mel 參數
+# 可用 preset 字串: "M1-A" / "M1-B" / "M1-C" / "M2-A" / "M2-B" / "BASELINE"
+# 或直接展開 list：
+branch_configs: null
+# branch_configs:
+#   - {n_fft: 2048,  hop_length: 256, n_mels: 128}
+#   - {n_fft: 2048, hop_length: 256, n_mels: 256}
+
+# ============ 訓練權重路徑（相對 recipe root；亦可填絕對路徑）============
+ckpt_path: 'desed_task/nnet/ddpm/ckpt/ddpm.ckpt'
+
+# ============ Finetune 配置 ============
+# True 才會讀下面的 stages。注意：擴散骨幹的學習率由 confs/pretrained.yaml 的
+# opt.ddpm_lr 決定（透過 param group 的 lr_scale 生效），不在這裡設。
+use_staged_training: False
+
+# 優化器基礎配置（可被 stage 覆蓋）
+optimizer: "AdamW"
+weight_decay: 0.01
+
+# ============ 分階段配置 ============
+# 每個 stage 可用 key：name / start_epoch / end_epoch / ddpm_freeze /
+#   ddpm_finetune_layers(int) / ddpm_dropout(float) / optimizer:{lr}
+# ddpm_unfreeze: "encoder_mid" → 只解凍 init_conv/time_mlp/downs.*/mid_*，
+#   即所有能影響 block_layers=[3] 的參數（1,189,472 個，佔 UNet 45.6%）。
+#   ups.*/final_* 在抽取點之後，設成可訓練也收不到梯度，故不開。
+stages:
+  # 階段 1: 凍結 UNet，只訓練下游任務
+  - name: "freeze_unet"
+    start_epoch: 0
+    end_epoch: 99
+    ddpm_freeze: true
+
+  # 階段 2: 解凍 encoder + mid_block
+  - name: "finetune_encoder_mid"
+    start_epoch: 100
+    end_epoch: 199
+    ddpm_freeze: false
+    ddpm_unfreeze: "encoder_mid"

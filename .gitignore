@@ -1,0 +1,44 @@
+# Experiment outputs
+/exp/
+/lightning_logs/
+/runLogs/
+
+# Precomputed embeddings
+/embeddings/
+
+# Pretrained models
+/baseline_pretrained_2024/
+/pretrained_models/
+
+# Reconstruction outputs
+/v0_recon_out/
+/v0_recon_out_avg8/
+
+# Model checkpoints and weights
+*.ckpt
+*.pth
+*.pt
+*.safetensors
+
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+
+# TensorBoard logs
+events.out.tfevents.*
+
+# Temporary files
+*.tmp
+
+# Local AI assistant configuration
+/.claude/
+
+# Sensitive information
+.env
+.env.*
+*.deb

@@ -1,0 +1,26 @@
+stages:
+  - name: freeze_dit
+    start_epoch: 0
+    end_epoch: 199
+    dit_freeze: true
+  
+  # - name: finetune_last_2
+  #   start_epoch: 100
+  #   end_epoch: 199
+  #   dit_freeze: false
+  #   dit_finetune_layers: 4
+  #   dit_dropout: 0.2
+  #   optimizer:
+  #     dit_lr: 0.00001
+  #     other_lr: 0.0001
+  
+  # - name: finetune_all
+  #   start_epoch: 150
+  #   end_epoch: 200
+  #   dit_freeze: false
+  #   dit_finetune_layers: null  # 全部解凍
+  #   dit_dropout: 0.3
+  #   optimizer:
+  #     dit_lr: 0.000003  # 更小
+  #     other_lr: 0.00003
+  
